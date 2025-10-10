@@ -179,7 +179,6 @@ export const TokenInput: FC<TokenInputProps> = ({
           <InputGroupButton
             variant="secondary"
             onClick={handleMax}
-            className="cursor-pointer"
             disabled={disabled}
           >
             Max

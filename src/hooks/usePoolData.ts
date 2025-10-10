@@ -6,12 +6,22 @@ import { BigNumber } from "bignumber.js";
 import { PoolV2Abi } from "@/abi/PoolV2Abi";
 
 // const poolChainId = 11155111;
+// Sepolia pool without delay
 // const poolAddress =
 //   "0xdcccaf67a0da483a18b9db0a0411e5dbf4703fd3" as `0x${string}`;
 
+// Sepolia pool with delay
+// const poolAddress =
+//   "0xb1dcdb5323c53ebfa6fb2c4471386f5fdef6b293" as `0x${string}`;
+
 const poolChainId = 137;
+// Polygon pool without delay
+// const poolAddress =
+//   "0x9223bcf9b21c46e1376db3bcec9284c584448ca5" as `0x${string}`;
+
+// Polygon pool with delay
 const poolAddress =
-  "0x9223bcf9b21c46e1376db3bcec9284c584448ca5" as `0x${string}`;
+  "0xb5601ba8fda4272287dd11809d035d9e23a9fe2c" as `0x${string}`;
 
 export const usePoolData = () => {
   const { address: currentAccount } = useAccount();
@@ -42,6 +52,18 @@ export const usePoolData = () => {
         abi: PoolV2Abi,
         functionName: "decimals",
       },
+      {
+        chainId: poolChainId,
+        address: poolAddress,
+        abi: PoolV2Abi,
+        functionName: "activePhase",
+      },
+      {
+        chainId: poolChainId,
+        address: poolAddress,
+        abi: PoolV2Abi,
+        functionName: "withdrawRequestExpiration",
+      },
     ],
     allowFailure: false,
     query: {
@@ -49,25 +71,52 @@ export const usePoolData = () => {
     },
   });
 
-  const { data: userPoolTokenBalance, refetch: refetchUserPoolTokenBalance } =
-    useReadContract({
+  const { data: poolUserData, refetch: refetchPoolUserData } = useReadContracts(
+    {
+      contracts: [
+        {
       chainId: poolChainId,
       address: poolAddress,
       abi: PoolV2Abi,
       functionName: "balanceOf",
       args: currentAccount && [currentAccount],
-
+        },
+        {
+          chainId: poolChainId,
+          address: poolAddress,
+          abi: PoolV2Abi,
+          functionName: "withdrawRequests",
+          args: currentAccount && [currentAccount],
+        },
+      ],
+      allowFailure: false,
       query: {
-        enabled: !!currentAccount,
+        enabled: !!poolAddress && !!currentAccount,
       },
-    });
+    }
+  );
 
   const [
     assetTokenAddress,
     poolTotalSupply,
     poolTotalAssets,
     poolTokenDecimals = 0,
+    activePhaseIndex,
+    withdrawRequestExpiration,
   ] = poolData || [];
+
+  const { data: activePhase } = useReadContract({
+    chainId: poolChainId,
+    address: poolAddress,
+    abi: PoolV2Abi,
+    functionName: "phases",
+    args: typeof activePhaseIndex === "bigint" ? [activePhaseIndex] : undefined,
+    query: {
+      enabled: typeof activePhaseIndex === "bigint",
+    },
+  });
+
+  const [, , , , withdrawDelay] = activePhase || [];
 
   const { data: assetTokenData, refetch: refetchAssetTokenData } =
     useReadContracts({
@@ -126,19 +175,33 @@ export const usePoolData = () => {
     [assetTokenAddress, assetTokenSymbol, assetTokenDecimals]
   );
 
+  const [userPoolTokenBalance, withdrawRequest] = poolUserData || [];
+
+  const userWithdrawRequest = useMemo(
+    () =>
+      withdrawRequest && (withdrawRequest[0] > 0 || withdrawRequest[1] > 0)
+        ? {
+            assets: withdrawRequest[0],
+            shares: withdrawRequest[1],
+            delayedAt: withdrawRequest[2],
+          }
+        : undefined,
+    [withdrawRequest]
+  );
+
   const assetTokenToPoolTokenRate = new BigNumber(poolTotalSupply || 0)
     .plus(1)
     .div(new BigNumber(poolTotalAssets || 0).plus(1));
 
   const refetchAll = useCallback(() => {
     refetchPoolData();
+    refetchPoolUserData();
     refetchAssetTokenData();
-    refetchUserPoolTokenBalance();
     refetchUserAssetTokenBalance();
   }, [
     refetchPoolData,
+    refetchPoolUserData,
     refetchAssetTokenData,
-    refetchUserPoolTokenBalance,
     refetchUserAssetTokenBalance,
   ]);
 
@@ -153,8 +216,11 @@ export const usePoolData = () => {
     poolToken,
     poolTotalAssets,
     poolTotalSupply,
+withdrawDelay,
+    withdrawRequestExpiration,
     userPoolTokenBalance,
     userAssetTokenBalance,
+    userWithdrawRequest,
     assetTokenToPoolTokenRate,
     refetchAll,
   };
