@@ -1,9 +1,10 @@
-import { type FC } from "react";
+import { useCallback, type FC } from "react";
 import { BigNumber } from "bignumber.js";
 import { useAccount } from "wagmi";
 import { CircleAlert } from "lucide-react";
 
-import type { IUsePoolData } from "@/hooks/usePoolData";
+import { type IUsePoolData } from "@/hooks/usePoolData";
+import { useClaimRewards } from "@/hooks/useClaimRewards";
 import { cn, normalizeValue } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +13,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
+import { Spinner } from "@/components/ui/spinner";
 
 interface IPoolInfoProps {
   poolData: IUsePoolData;
@@ -25,14 +27,40 @@ export const PoolInfo: FC<IPoolInfoProps> = ({ poolData }) => {
     userPoolTokenBalance,
     assetToken,
     assetTokenToPoolTokenRate,
+    hasClaimableInflowDrops,
+    claimableRewardIds,
+    isClaimRewardsAllowed,
+    refetchAll,
   } = poolData;
+
+  const { chainId } = useAccount();
+  const { claimRewards, isInProgress: isClaimRewardsInProgress } =
+    useClaimRewards();
+
+  const handleClaimRewards = useCallback(async () => {
+    await claimRewards({
+      chainId: poolChainId,
+      poolAddress,
+      rewardIds: claimableRewardIds,
+      hasClaimableInflowDrops,
+    });
+
+    refetchAll();
+  }, [
+    refetchAll,
+    poolChainId,
+    poolAddress,
+    claimableRewardIds,
+    hasClaimableInflowDrops,
+  ]);
 
   const normalizedUserAssetTokenBalanceOnPool = normalizeValue(
     new BigNumber(userPoolTokenBalance || 0).div(assetTokenToPoolTokenRate),
     assetToken?.decimals
   ).decimalPlaces(assetToken?.decimals || 0, BigNumber.ROUND_DOWN);
 
-  const { chainId } = useAccount();
+  const isNothingToClaim =
+    !hasClaimableInflowDrops && claimableRewardIds.length === 0;
 
   return (
     <div>
@@ -62,16 +90,30 @@ export const PoolInfo: FC<IPoolInfoProps> = ({ poolData }) => {
         </div>
       </div>
       <div className="flex justify-end mb-2">
-        <Tooltip>
+        <Tooltip
+          open={isNothingToClaim || !isClaimRewardsAllowed ? undefined : false}
+        >
           <TooltipTrigger asChild>
             <span>
-              <Button variant="outline" disabled>
+              <Button
+                variant="outline"
+                onClick={handleClaimRewards}
+                disabled={
+                  isNothingToClaim ||
+                  !isClaimRewardsAllowed ||
+                  isClaimRewardsInProgress
+                }
+              >
+                {isClaimRewardsInProgress && <Spinner />}
                 Claim rewards
               </Button>
             </span>
           </TooltipTrigger>
           <TooltipContent>
-            <p>Coming Soon!</p>
+            {isNothingToClaim && <p>Nothing to claim</p>}
+            {!isNothingToClaim && !isClaimRewardsAllowed && (
+              <p>Claiming rewards is not allowed in the current phase</p>
+            )}
           </TooltipContent>
         </Tooltip>
       </div>

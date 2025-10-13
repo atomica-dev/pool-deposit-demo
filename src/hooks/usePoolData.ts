@@ -64,6 +64,18 @@ export const usePoolData = () => {
         abi: PoolV2Abi,
         functionName: "withdrawRequestExpiration",
       },
+      {
+        chainId: poolChainId,
+        address: poolAddress,
+        abi: PoolV2Abi,
+        functionName: "inflowStreamIdInc",
+      },
+      {
+        chainId: poolChainId,
+        address: poolAddress,
+        abi: PoolV2Abi,
+        functionName: "maxInflowDropTokens",
+      },
     ],
     allowFailure: false,
     query: {
@@ -103,7 +115,92 @@ export const usePoolData = () => {
     poolTokenDecimals = 0,
     activePhaseIndex,
     withdrawRequestExpiration,
+    inflowStreamsCount,
+    maxInflowDropTokens,
   ] = poolData || [];
+
+  const {
+    data: inflowStreamEarnings,
+    refetch: refetchInflowStreamEarningssData,
+  } = useReadContracts<any, false, any, bigint[]>({
+    contracts: Array.from({ length: Number(inflowStreamsCount || 0) }).map(
+      (_, index) => ({
+        chainId: poolChainId,
+        address: poolAddress,
+        abi: PoolV2Abi,
+        functionName: "earned",
+        args: currentAccount && [BigInt(index + 1), currentAccount],
+      })
+    ),
+    allowFailure: false,
+    query: {
+      enabled:
+        !!poolAddress &&
+        !!currentAccount &&
+        !!inflowStreamsCount &&
+        inflowStreamsCount > 0,
+    },
+  });
+
+  const { data: inflowDrops, refetch: refetchInflowDropsData } =
+    useReadContracts<
+      any,
+      true,
+      any,
+      (
+        | {
+            result: string;
+            status: "success";
+          }
+        | {
+            result?: undefined;
+            status: "failure";
+          }
+      )[]
+    >({
+      contracts: Array.from({ length: Number(maxInflowDropTokens || 0) }).map(
+        (_, index) => ({
+          chainId: poolChainId,
+          address: poolAddress,
+          abi: PoolV2Abi,
+          functionName: "inflowDropTokens",
+          args: [BigInt(index)],
+        })
+      ),
+      query: {
+        enabled:
+          !!poolAddress && !!maxInflowDropTokens && maxInflowDropTokens > 0,
+      },
+    });
+
+  const inflowDropTokenAddresses = (inflowDrops || [])
+    .map(({ status, result }) => (status === "success" ? result : ""))
+    .filter(Boolean);
+
+  const { data: inflowDropEarnings, refetch: refetchInflowDropEarningsData } =
+    useReadContracts<any, false, any, bigint[]>({
+      contracts: inflowDropTokenAddresses.map((inflowDropTokenAddress) => ({
+        chainId: poolChainId,
+        address: poolAddress,
+        abi: PoolV2Abi,
+        functionName: "accumulatedInflowDrop",
+        args: currentAccount && [currentAccount, inflowDropTokenAddress],
+      })),
+      query: {
+        enabled:
+          !!poolAddress &&
+          !!currentAccount &&
+          inflowDropTokenAddresses.length > 0,
+      },
+    });
+
+  const hasClaimableInflowDrops =
+    !!inflowDropEarnings &&
+    inflowDropEarnings.some((inflowDropEarning) => inflowDropEarning > 0);
+
+  const claimableRewardIds = (inflowStreamEarnings || [])
+    .map((earned, index) => (earned > 0 ? `${index + 1}` : ""))
+    .filter(Boolean);
 
   const { data: activePhase } = useReadContract({
     chainId: poolChainId,
@@ -116,7 +213,7 @@ export const usePoolData = () => {
     },
   });
 
-  const [, , , , withdrawDelay] = activePhase || [];
+  const [, , , , withdrawDelay, , , isClaimRewardsAllowed] = activePhase || [];
 
   const { data: assetTokenData, refetch: refetchAssetTokenData } =
     useReadContracts({
@@ -198,11 +295,17 @@ export const usePoolData = () => {
     refetchPoolUserData();
     refetchAssetTokenData();
     refetchUserAssetTokenBalance();
+    refetchInflowStreamEarningssData();
+    refetchInflowDropsData();
+    refetchInflowDropEarningsData();
   }, [
     refetchPoolData,
     refetchPoolUserData,
     refetchAssetTokenData,
     refetchUserAssetTokenBalance,
+    refetchInflowStreamEarningssData,
+    refetchInflowDropsData,
+    refetchInflowDropEarningsData,
   ]);
 
   useEffect(() => {
@@ -216,12 +319,15 @@ export const usePoolData = () => {
     poolToken,
     poolTotalAssets,
     poolTotalSupply,
-withdrawDelay,
+    withdrawDelay,
     withdrawRequestExpiration,
     userPoolTokenBalance,
     userAssetTokenBalance,
     userWithdrawRequest,
     assetTokenToPoolTokenRate,
+    hasClaimableInflowDrops,
+    claimableRewardIds,
+    isClaimRewardsAllowed,
     refetchAll,
   };
 };
