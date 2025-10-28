@@ -3,6 +3,7 @@ import { useAccount, useReadContract, useReadContracts } from "wagmi";
 import { erc20Abi } from "viem";
 import { BigNumber } from "bignumber.js";
 
+import { uniq } from "@/lib/utils";
 import { PoolV2Abi } from "@/abi/PoolV2Abi";
 
 // const poolChainId = 11155111;
@@ -14,6 +15,10 @@ import { PoolV2Abi } from "@/abi/PoolV2Abi";
 // const poolAddress =
 //   "0xb1dcdb5323c53ebfa6fb2c4471386f5fdef6b293" as `0x${string}`;
 
+// Sepolia pool with delay and withdrawRequestExpiration
+// const poolAddress =
+//   "0x787d57e4a28eaa7a7795d34005345289635cfdef" as `0x${string}`;
+
 const poolChainId = 137;
 // Polygon pool without delay
 // const poolAddress =
@@ -21,7 +26,265 @@ const poolChainId = 137;
 
 // Polygon pool with delay
 const poolAddress =
-  "0xb5601ba8fda4272287dd11809d035d9e23a9fe2c" as `0x${string}`;
+  "0x4ce774d636103b3100b2997fc79a28f6754b9d1f" as `0x${string}`;
+
+type TokenInfo = {
+  address: `0x${string}`;
+  symbol: string;
+  name: string;
+  decimals: number;
+};
+
+function useTokenInfoMap(chainId: number, tokenAddresses: string[]) {
+  const contracts = useMemo(() => {
+    return tokenAddresses.flatMap((address) => [
+      {
+        address: address as `0x${string}`,
+        abi: erc20Abi,
+        functionName: "symbol",
+        chainId,
+      },
+      {
+        address: address as `0x${string}`,
+        abi: erc20Abi,
+        functionName: "name",
+        chainId,
+      },
+      {
+        address: address as `0x${string}`,
+        abi: erc20Abi,
+        functionName: "decimals",
+        chainId,
+      },
+    ]);
+  }, [chainId, tokenAddresses]);
+
+  const { data, isLoading, isError } = useReadContracts({
+    contracts,
+    allowFailure: true,
+    query: {
+      enabled: tokenAddresses.length > 0,
+    },
+  });
+
+  const tokenMap = useMemo(() => {
+    const map = new Map<string, TokenInfo>();
+    if (!data) return map;
+
+    for (let i = 0; i < tokenAddresses.length; i++) {
+      const baseIndex = i * 3;
+      const symbol = data[baseIndex]?.result as string | undefined;
+      const name = data[baseIndex + 1]?.result as string | undefined;
+      const decimals = data[baseIndex + 2]?.result as number | undefined;
+      const address = tokenAddresses[i].toLowerCase() as `0x${string}`;
+
+      if (symbol && name && decimals !== undefined) {
+        map.set(address, { address, symbol, name, decimals });
+      }
+    }
+
+    return map;
+  }, [data, tokenAddresses]);
+
+  return { tokenMap, isLoading, isError };
+}
+
+function usePoolRewardsMap({
+  chainId,
+  poolAddress,
+  currentAccount,
+  inflowStreamsCount,
+  maxInflowDropTokens,
+}: {
+  chainId: number;
+  poolAddress: string;
+  currentAccount: string | undefined;
+  inflowStreamsCount: bigint | undefined;
+  maxInflowDropTokens: bigint | undefined;
+}) {
+  const { data: inflowStreams } = useReadContracts<
+    any,
+    false,
+    any,
+    [unknown, string][]
+  >({
+    contracts: useMemo(
+      () =>
+        Array.from({ length: Number(inflowStreamsCount || 0) }).map(
+          (_, index) => ({
+            chainId,
+            address: poolAddress,
+            abi: PoolV2Abi,
+            functionName: "inflowStreams",
+            args: [BigInt(index + 1)],
+          })
+        ),
+      [chainId, poolAddress, inflowStreamsCount]
+    ),
+    allowFailure: false,
+    query: {
+      enabled: !!poolAddress && !!inflowStreamsCount && inflowStreamsCount > 0,
+    },
+  });
+
+  const {
+    data: inflowStreamEarnings,
+    refetch: refetchInflowStreamEarningsData,
+  } = useReadContracts<any, false, any, bigint[]>({
+    contracts: useMemo(
+      () =>
+        Array.from({ length: Number(inflowStreamsCount || 0) }).map(
+          (_, index) => ({
+            chainId,
+            address: poolAddress,
+            abi: PoolV2Abi,
+            functionName: "earned",
+            args: currentAccount && [BigInt(index + 1), currentAccount],
+          })
+        ),
+      [chainId, poolAddress, currentAccount, inflowStreamsCount]
+    ),
+    allowFailure: false,
+    query: {
+      enabled:
+        !!poolAddress &&
+        !!currentAccount &&
+        !!inflowStreamsCount &&
+        inflowStreamsCount > 0,
+    },
+  });
+
+  const inflowStreamTokenAddresses = useMemo(
+    () => uniq((inflowStreams || []).map(([, address]) => address)),
+    [inflowStreams]
+  );
+
+  const inflowStreamEarningsMap = useMemo(
+    () =>
+      (inflowStreamEarnings || []).reduce((acc, inflowStreamEarning, index) => {
+        const [, inflowStreamTokenAddress] = inflowStreams?.[index] || [];
+        if (inflowStreamEarning > 0 && inflowStreamTokenAddress) {
+          acc.set(
+            inflowStreamTokenAddress.toLowerCase(),
+            (acc.get(inflowStreamTokenAddress.toLowerCase()) || 0n) +
+              inflowStreamEarning
+          );
+        }
+        return acc;
+      }, new Map<string, bigint>()),
+    [inflowStreams, inflowStreamEarnings]
+  );
+
+  const { data: inflowDrops } = useReadContracts<
+    any,
+    true,
+    any,
+    (
+      | {
+          result: string;
+          status: "success";
+        }
+      | {
+          result?: undefined;
+          status: "failure";
+        }
+    )[]
+  >({
+    contracts: Array.from({ length: Number(maxInflowDropTokens || 0) }).map(
+      (_, index) => ({
+        chainId,
+        address: poolAddress,
+        abi: PoolV2Abi,
+        functionName: "inflowDropTokens",
+        args: [BigInt(index)],
+      })
+    ),
+    query: {
+      enabled:
+        !!poolAddress && !!maxInflowDropTokens && maxInflowDropTokens > 0,
+    },
+  });
+
+  const inflowDropTokenAddresses = useMemo(
+    () =>
+      (inflowDrops || [])
+        .map(({ status, result }) => (status === "success" ? result : ""))
+        .filter(Boolean),
+    [inflowDrops]
+  );
+
+  const { data: inflowDropEarnings, refetch: refetchInflowDropEarningsData } =
+    useReadContracts<any, false, any, bigint[]>({
+      contracts: useMemo(
+        () =>
+          inflowDropTokenAddresses.map((inflowDropTokenAddress) => ({
+            chainId,
+            address: poolAddress,
+            abi: PoolV2Abi,
+            functionName: "accumulatedInflowDrop",
+            args: currentAccount && [currentAccount, inflowDropTokenAddress],
+          })),
+        [chainId, poolAddress, currentAccount, inflowDropTokenAddresses]
+      ),
+      allowFailure: false,
+      query: {
+        enabled:
+          !!poolAddress &&
+          !!currentAccount &&
+          inflowDropTokenAddresses.length > 0,
+      },
+    });
+
+  const inflowDropEarningsMap = useMemo(
+    () =>
+      (inflowDropEarnings || []).reduce((acc, inflowDropEarning, index) => {
+        const inflowDropTokenAddress = inflowDropTokenAddresses[index];
+        if (inflowDropEarning > 0 && inflowDropTokenAddress) {
+          acc.set(
+            inflowDropTokenAddress.toLowerCase(),
+            (acc.get(inflowDropTokenAddress.toLowerCase()) || 0n) +
+              inflowDropEarning
+          );
+        }
+        return acc;
+      }, new Map<string, bigint>()),
+    [inflowDrops, inflowDropEarnings]
+  );
+
+  const hasClaimableInflowDrops = inflowDropEarningsMap.size > 0;
+
+  const claimableRewardIds = (inflowStreamEarnings || [])
+    .map((earned, index) => (earned > 0 ? `${index + 1}` : ""))
+    .filter(Boolean);
+
+  const uniqRewardTokenAddresses = useMemo(
+    () => uniq([...inflowStreamTokenAddresses, ...inflowDropTokenAddresses]),
+    [inflowStreamTokenAddresses, inflowDropTokenAddresses]
+  );
+
+  const rewardEarningsMap = useMemo(() => {
+    const earningsMap = new Map(inflowStreamEarningsMap);
+
+    inflowDropEarningsMap.forEach((earning, token) => {
+      earningsMap.set(token, (earningsMap.get(token) || 0n) + earning);
+    });
+
+    return earningsMap;
+  }, [inflowStreamEarningsMap, inflowDropEarningsMap]);
+
+  const refetch = useCallback(() => {
+    refetchInflowStreamEarningsData();
+    refetchInflowDropEarningsData();
+  }, [refetchInflowStreamEarningsData, refetchInflowDropEarningsData]);
+
+  return {
+    rewardEarningsMap,
+    uniqRewardTokenAddresses,
+    hasClaimableInflowDrops,
+    claimableRewardIds,
+    refetch,
+  };
+}
 
 export const usePoolData = () => {
   const { address: currentAccount } = useAccount();
@@ -87,11 +350,11 @@ export const usePoolData = () => {
     {
       contracts: [
         {
-      chainId: poolChainId,
-      address: poolAddress,
-      abi: PoolV2Abi,
-      functionName: "balanceOf",
-      args: currentAccount && [currentAccount],
+          chainId: poolChainId,
+          address: poolAddress,
+          abi: PoolV2Abi,
+          functionName: "balanceOf",
+          args: currentAccount && [currentAccount],
         },
         {
           chainId: poolChainId,
@@ -119,89 +382,6 @@ export const usePoolData = () => {
     maxInflowDropTokens,
   ] = poolData || [];
 
-  const {
-    data: inflowStreamEarnings,
-    refetch: refetchInflowStreamEarningssData,
-  } = useReadContracts<any, false, any, bigint[]>({
-    contracts: Array.from({ length: Number(inflowStreamsCount || 0) }).map(
-      (_, index) => ({
-        chainId: poolChainId,
-        address: poolAddress,
-        abi: PoolV2Abi,
-        functionName: "earned",
-        args: currentAccount && [BigInt(index + 1), currentAccount],
-      })
-    ),
-    allowFailure: false,
-    query: {
-      enabled:
-        !!poolAddress &&
-        !!currentAccount &&
-        !!inflowStreamsCount &&
-        inflowStreamsCount > 0,
-    },
-  });
-
-  const { data: inflowDrops, refetch: refetchInflowDropsData } =
-    useReadContracts<
-      any,
-      true,
-      any,
-      (
-        | {
-            result: string;
-            status: "success";
-          }
-        | {
-            result?: undefined;
-            status: "failure";
-          }
-      )[]
-    >({
-      contracts: Array.from({ length: Number(maxInflowDropTokens || 0) }).map(
-        (_, index) => ({
-          chainId: poolChainId,
-          address: poolAddress,
-          abi: PoolV2Abi,
-          functionName: "inflowDropTokens",
-          args: [BigInt(index)],
-        })
-      ),
-      query: {
-        enabled:
-          !!poolAddress && !!maxInflowDropTokens && maxInflowDropTokens > 0,
-      },
-    });
-
-  const inflowDropTokenAddresses = (inflowDrops || [])
-    .map(({ status, result }) => (status === "success" ? result : ""))
-    .filter(Boolean);
-
-  const { data: inflowDropEarnings, refetch: refetchInflowDropEarningsData } =
-    useReadContracts<any, false, any, bigint[]>({
-      contracts: inflowDropTokenAddresses.map((inflowDropTokenAddress) => ({
-        chainId: poolChainId,
-        address: poolAddress,
-        abi: PoolV2Abi,
-        functionName: "accumulatedInflowDrop",
-        args: currentAccount && [currentAccount, inflowDropTokenAddress],
-      })),
-      query: {
-        enabled:
-          !!poolAddress &&
-          !!currentAccount &&
-          inflowDropTokenAddresses.length > 0,
-      },
-    });
-
-  const hasClaimableInflowDrops =
-    !!inflowDropEarnings &&
-    inflowDropEarnings.some((inflowDropEarning) => inflowDropEarning > 0);
-
-  const claimableRewardIds = (inflowStreamEarnings || [])
-    .map((earned, index) => (earned > 0 ? `${index + 1}` : ""))
-    .filter(Boolean);
-
   const { data: activePhase } = useReadContract({
     chainId: poolChainId,
     address: poolAddress,
@@ -215,27 +395,29 @@ export const usePoolData = () => {
 
   const [, , , , withdrawDelay, , , isClaimRewardsAllowed] = activePhase || [];
 
-  const { data: assetTokenData, refetch: refetchAssetTokenData } =
-    useReadContracts({
-      contracts: [
-        {
-          chainId: poolChainId,
-          address: assetTokenAddress,
-          abi: erc20Abi,
-          functionName: "symbol",
-        },
-        {
-          chainId: poolChainId,
-          address: assetTokenAddress,
-          abi: erc20Abi,
-          functionName: "decimals",
-        },
-      ],
-      allowFailure: false,
-      query: {
-        enabled: !!assetTokenAddress,
-      },
-    });
+  const {
+    rewardEarningsMap,
+    uniqRewardTokenAddresses,
+    hasClaimableInflowDrops,
+    claimableRewardIds,
+    refetch: refetchPoolRewardsData,
+  } = usePoolRewardsMap({
+    chainId: poolChainId,
+    poolAddress,
+    currentAccount,
+    inflowStreamsCount,
+    maxInflowDropTokens,
+  });
+
+  const uniqTokenAddresses = useMemo(
+    () =>
+      uniq(
+        [assetTokenAddress || "", ...uniqRewardTokenAddresses].filter(Boolean)
+      ),
+    [assetTokenAddress, uniqRewardTokenAddresses]
+  );
+
+  const { tokenMap } = useTokenInfoMap(poolChainId, uniqTokenAddresses);
 
   const { data: userAssetTokenBalance, refetch: refetchUserAssetTokenBalance } =
     useReadContract({
@@ -250,8 +432,6 @@ export const usePoolData = () => {
       },
     });
 
-  const [assetTokenSymbol, assetTokenDecimals = 0] = assetTokenData || [];
-
   const poolToken = useMemo(
     () =>
       poolTokenDecimals
@@ -260,17 +440,8 @@ export const usePoolData = () => {
     [poolTokenDecimals]
   );
 
-  const assetToken = useMemo(
-    () =>
-      assetTokenAddress && assetTokenSymbol && assetTokenDecimals
-        ? {
-            address: assetTokenAddress,
-            symbol: assetTokenSymbol,
-            decimals: assetTokenDecimals,
-          }
-        : undefined,
-    [assetTokenAddress, assetTokenSymbol, assetTokenDecimals]
-  );
+  const assetToken =
+    assetTokenAddress && tokenMap.get(assetTokenAddress.toLowerCase());
 
   const [userPoolTokenBalance, withdrawRequest] = poolUserData || [];
 
@@ -293,19 +464,13 @@ export const usePoolData = () => {
   const refetchAll = useCallback(() => {
     refetchPoolData();
     refetchPoolUserData();
-    refetchAssetTokenData();
     refetchUserAssetTokenBalance();
-    refetchInflowStreamEarningssData();
-    refetchInflowDropsData();
-    refetchInflowDropEarningsData();
+    refetchPoolRewardsData();
   }, [
     refetchPoolData,
     refetchPoolUserData,
-    refetchAssetTokenData,
     refetchUserAssetTokenBalance,
-    refetchInflowStreamEarningssData,
-    refetchInflowDropsData,
-    refetchInflowDropEarningsData,
+    refetchPoolRewardsData,
   ]);
 
   useEffect(() => {
@@ -325,6 +490,8 @@ export const usePoolData = () => {
     userAssetTokenBalance,
     userWithdrawRequest,
     assetTokenToPoolTokenRate,
+    tokenMap,
+    rewardEarningsMap,
     hasClaimableInflowDrops,
     claimableRewardIds,
     isClaimRewardsAllowed,

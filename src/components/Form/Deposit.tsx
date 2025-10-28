@@ -5,6 +5,7 @@ import { TokenInput } from "@/components/TokenInput";
 import { useAllowance } from "@/hooks/useAllowance";
 import { useDeposit } from "@/hooks/useDeposit";
 import { Button } from "@/components/ui/button";
+import { FormattedNumber } from "@/components/FormattedNumber";
 import { Spinner } from "@/components/ui/spinner";
 import { normalizeValue, denormalizeValue } from "@/lib/utils";
 import type { IUsePoolData } from "@/hooks/usePoolData";
@@ -68,7 +69,14 @@ export const Deposit: FC<IDepositProps> = ({ poolData }) => {
           selectedToken={assetToken}
           max={balance}
           labelRight={
-            assetToken && `Balance: ${balance.toFormat()} ${assetToken.symbol}`
+            <>
+              Balance:{" "}
+              <FormattedNumber
+                value={balance}
+                suffix={assetToken?.symbol && ` ${assetToken.symbol}`}
+                isCompact
+              />
+            </>
           }
           disabled={isDepositInProgress}
         />

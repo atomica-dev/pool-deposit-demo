@@ -1,19 +1,14 @@
-import { useCallback, type FC } from "react";
+import { useState, type FC } from "react";
 import { BigNumber } from "bignumber.js";
 import { useAccount } from "wagmi";
 import { CircleAlert } from "lucide-react";
 
 import { type IUsePoolData } from "@/hooks/usePoolData";
-import { useClaimRewards } from "@/hooks/useClaimRewards";
 import { cn, normalizeValue } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
-import { Spinner } from "@/components/ui/spinner";
+import { FormattedNumber } from "@/components/FormattedNumber";
+import { RewardsModa } from "./RewardsModal";
 
 interface IPoolInfoProps {
   poolData: IUsePoolData;
@@ -29,30 +24,9 @@ export const PoolInfo: FC<IPoolInfoProps> = ({ poolData }) => {
     assetTokenToPoolTokenRate,
     hasClaimableInflowDrops,
     claimableRewardIds,
-    isClaimRewardsAllowed,
-    refetchAll,
   } = poolData;
 
   const { chainId } = useAccount();
-  const { claimRewards, isInProgress: isClaimRewardsInProgress } =
-    useClaimRewards();
-
-  const handleClaimRewards = useCallback(async () => {
-    await claimRewards({
-      chainId: poolChainId,
-      poolAddress,
-      rewardIds: claimableRewardIds,
-      hasClaimableInflowDrops,
-    });
-
-    refetchAll();
-  }, [
-    refetchAll,
-    poolChainId,
-    poolAddress,
-    claimableRewardIds,
-    hasClaimableInflowDrops,
-  ]);
 
   const normalizedUserAssetTokenBalanceOnPool = normalizeValue(
     new BigNumber(userPoolTokenBalance || 0).div(assetTokenToPoolTokenRate),
@@ -61,6 +35,8 @@ export const PoolInfo: FC<IPoolInfoProps> = ({ poolData }) => {
 
   const isNothingToClaim =
     !hasClaimableInflowDrops && claimableRewardIds.length === 0;
+
+  const [isRewardModalOpened, setIsRewardModalOpened] = useState(false);
 
   return (
     <div>
@@ -81,42 +57,35 @@ export const PoolInfo: FC<IPoolInfoProps> = ({ poolData }) => {
         <div>Pool Address: {poolAddress}</div>
         <div>
           Pool total assets:{" "}
-          {normalizeValue(poolTotalAssets, assetToken?.decimals).toFormat()}{" "}
-          {assetToken?.symbol}
+          <FormattedNumber
+            value={normalizeValue(poolTotalAssets, assetToken?.decimals)}
+            suffix={assetToken?.symbol && ` ${assetToken.symbol}`}
+          />
         </div>
         <div>
-          User balance: {normalizedUserAssetTokenBalanceOnPool.toFormat()}{" "}
-          {assetToken?.symbol}
+          User balance:{" "}
+          <FormattedNumber
+            value={normalizedUserAssetTokenBalanceOnPool}
+            suffix={assetToken?.symbol && ` ${assetToken.symbol}`}
+          />
         </div>
       </div>
       <div className="flex justify-end mb-2">
-        <Tooltip
-          open={isNothingToClaim || !isClaimRewardsAllowed ? undefined : false}
+        <Button
+          variant={isNothingToClaim ? "outline" : "default"}
+          onClick={() => setIsRewardModalOpened(true)}
+          disabled={isNothingToClaim}
         >
-          <TooltipTrigger asChild>
-            <span>
-              <Button
-                variant="outline"
-                onClick={handleClaimRewards}
-                disabled={
-                  isNothingToClaim ||
-                  !isClaimRewardsAllowed ||
-                  isClaimRewardsInProgress
-                }
-              >
-                {isClaimRewardsInProgress && <Spinner />}
-                Claim rewards
-              </Button>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>
-            {isNothingToClaim && <p>Nothing to claim</p>}
-            {!isNothingToClaim && !isClaimRewardsAllowed && (
-              <p>Claiming rewards is not allowed in the current phase</p>
-            )}
-          </TooltipContent>
-        </Tooltip>
+          {isNothingToClaim ? "No rewards" : "Rewards"}
+        </Button>
       </div>
+      {isRewardModalOpened && (
+        <RewardsModa
+          poolData={poolData}
+          onOpenChange={setIsRewardModalOpened}
+          onSuccess={() => setIsRewardModalOpened(false)}
+        />
+      )}
     </div>
   );
 };

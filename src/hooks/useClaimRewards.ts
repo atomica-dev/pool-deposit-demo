@@ -28,7 +28,7 @@ export const useClaimRewards = () => {
           !currentAccount ||
           (!hasClaimableInflowDrops && rewardIds.length === 0)
         ) {
-          return;
+          return false;
         }
 
         setIsInProgress(true);
@@ -69,9 +69,10 @@ export const useClaimRewards = () => {
 
         setIsInProgress(false);
 
-        return;
+        return true;
       } catch (error) {
         setIsInProgress(false);
+        return false;
       }
     },
     [writeContractAsync, currentAccount, wagmiConfig]

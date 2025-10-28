@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type FC } from "react";
 import { BigNumber } from "bignumber.js";
+import { AlertCircleIcon, CircleAlert } from "lucide-react";
 import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
 import utc from "dayjs/plugin/utc";
 
 import { TokenInput } from "@/components/TokenInput";
+import { FormattedNumber } from "@/components/FormattedNumber";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -15,7 +18,20 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { normalizeValue, denormalizeValue, formatDuration } from "@/lib/utils";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  normalizeValue,
+  denormalizeValue,
+  formatDuration,
+  cn,
+} from "@/lib/utils";
 import { useWithdraw } from "@/hooks/useWithdraw";
 import { useCreateWithdrawRequest } from "@/hooks/useCreateWithdrawRequest";
 import type { IUsePoolData } from "@/hooks/usePoolData";
@@ -200,8 +216,6 @@ export const Withdraw: FC<IWithdrawProps> = ({ poolData }) => {
     seconds: Number(withdrawDelay || 0),
   });
 
-  useInterval(300, isWithdrawRequestInProgress);
-
   const withdrawStartDate = useMemo(
     () => dayjs.unix(Number(userWithdrawRequest?.delayedAt || 0)),
     [userWithdrawRequest]
@@ -218,12 +232,28 @@ export const Withdraw: FC<IWithdrawProps> = ({ poolData }) => {
     [withdrawStartDate, withdrawRequestExpiration]
   );
 
+  const withdrawRequestExpirationDuration = dayjs.duration({
+    seconds: Number(withdrawRequestExpiration || 0),
+  });
+
+  const withdrawRequestExpiredIn = dayjs.duration({
+    seconds: Math.max((withdrawEndDate?.unix() || 0) - now, 0),
+  });
+
   const isWithdrawRequestExpired =
     userWithdrawRequest && withdrawEndDate && now > withdrawEndDate.unix();
   const isWithdrawAvailable =
     userWithdrawRequest &&
     !isWithdrawRequestInProgress &&
     !isWithdrawRequestExpired;
+
+  const isIntervalActive =
+    isWithdrawRequestInProgress ||
+    (!!userWithdrawRequest &&
+      !!withdrawEndDate &&
+      now <= withdrawEndDate.unix());
+
+  useInterval(300, isIntervalActive);
 
   const [openedSections, setOpenedSections] = useState<string[]>([
     isWithdrawAvailable || isWithdrawRequestInProgress
@@ -266,10 +296,20 @@ export const Withdraw: FC<IWithdrawProps> = ({ poolData }) => {
               ? normalizedUserAssetTokenBalanceOnPool
               : normalizedUserPoolTokenBalance
           }
-          labelRight={`Balance: ${(method === "withdraw"
-            ? normalizedUserAssetTokenBalanceOnPool
-            : normalizedUserPoolTokenBalance
-          ).toFormat()} ${(method === "withdraw" ? assetToken : poolToken)?.symbol}`}
+          labelRight={
+            <>
+              Balance:{" "}
+              <FormattedNumber
+                value={
+                  method === "withdraw"
+                    ? normalizedUserAssetTokenBalanceOnPool
+                    : normalizedUserPoolTokenBalance
+                }
+                suffix={` ${(method === "withdraw" ? assetToken : poolToken)?.symbol}`}
+                isCompact
+              />
+            </>
+          }
           disabled={isWithdrawInProgress}
         />
       </div>
@@ -277,17 +317,18 @@ export const Withdraw: FC<IWithdrawProps> = ({ poolData }) => {
         {method === "withdraw" ? (
           <>
             <Label>Send:</Label>
-            <span>
-              {normalizedWithdrawPoolTokenAmount.toFormat()} {poolToken?.symbol}
-            </span>
+            <FormattedNumber
+              value={normalizedWithdrawPoolTokenAmount}
+              suffix={poolToken?.symbol && ` ${poolToken.symbol}`}
+            />
           </>
         ) : (
           <>
             <Label>Receive:</Label>
-            <span>
-              {normalizedWithdrawAssetTokenAmount.toFormat()}{" "}
-              {assetToken?.symbol}
-            </span>
+            <FormattedNumber
+              value={normalizedWithdrawAssetTokenAmount}
+              suffix={assetToken?.symbol && ` ${assetToken.symbol}`}
+            />
           </>
         )}
       </div>
@@ -338,12 +379,22 @@ export const Withdraw: FC<IWithdrawProps> = ({ poolData }) => {
                 Step 2. Withdraw
                 {isWithdrawRequestExpired && (
                   <div className="font-normal text-xs text-muted-foreground">
-                    Your previous withdrawal request was expired.
+                    Your previous withdrawal request has expired.
                   </div>
                 )}
                 {!userWithdrawRequest && (
                   <div className="font-normal text-xs text-muted-foreground">
                     Please, create a new withdrawal request first.
+                    {Number(withdrawRequestExpiration || 0) > 0 && (
+                      <>
+                        {" "}
+                        The withdrawal period is{" "}
+                        <span className="font-medium">
+                          {formatDuration(withdrawRequestExpirationDuration)}
+                        </span>
+                        .
+                      </>
+                    )}
                   </div>
                 )}
                 {userWithdrawRequest && isWithdrawRequestInProgress && (
@@ -362,24 +413,120 @@ export const Withdraw: FC<IWithdrawProps> = ({ poolData }) => {
               </div>
             </AccordionTrigger>
             <AccordionContent className="flex flex-col gap-4 text-balance mt-2">
-              {userWithdrawRequest && (
-                <div className="flex flex-col">
-                  <div className="flex gap-2">
-                    <Label>Send:</Label>
-                    <span>
-                      {normalizedWithdrawRequestPoolTokenAmount.toFormat()}{" "}
-                      {poolToken?.symbol}
-                    </span>
-                  </div>
-                  <div className="flex gap-2">
-                    <Label>Receive:</Label>
-                    <span>
-                      {normalizedWithdrawRequestAssetTokenAmount.toFormat()}{" "}
-                      {assetToken?.symbol}
-                    </span>
-                  </div>
-                </div>
+              {userWithdrawRequest ? (
+                <Card className="py-4 relative">
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "absolute top-2 right-2",
+                      isWithdrawRequestExpired && "border-red-500 text-red-500",
+                      isWithdrawAvailable && "border-green-500 text-green-500",
+                      isWithdrawRequestInProgress &&
+                        "border-yellow-200 bg-yellow-50 text-yellow-800 dark:border-yellow-800 dark:bg-yellow-950/30 dark:text-yellow-200"
+                    )}
+                  >
+                    {isWithdrawAvailable && "Active"}
+                    {isWithdrawRequestExpired && "Expired"}
+                    {isWithdrawRequestInProgress && (
+                      <>
+                        Available in:{" "}
+                        <span className="font-medium">
+                          {formatDuration(withdrawAvailableIn)}
+                        </span>
+                      </>
+                    )}
+                  </Badge>
+                  <CardHeader className="px-4">
+                    <CardTitle>Withdrawal request</CardTitle>
+                    <CardDescription className="text-card-foreground">
+                      <div className="flex flex-col">
+                        <div className="flex gap-2">
+                          <Label>Send:</Label>
+                          <FormattedNumber
+                            value={normalizedWithdrawRequestPoolTokenAmount}
+                            suffix={poolToken?.symbol && ` ${poolToken.symbol}`}
+                          />
+                        </div>
+                        <div className="flex gap-2">
+                          <Label>Receive:</Label>
+                          <FormattedNumber
+                            value={normalizedWithdrawRequestAssetTokenAmount}
+                            suffix={
+                              assetToken?.symbol && ` ${assetToken.symbol}`
+                            }
+                          />
+                        </div>
+                      </div>
+                    </CardDescription>
+                  </CardHeader>
+                </Card>
+              ) : (
+                <Card className="py-4">
+                  <CardContent className="px-4 text-muted-foreground">
+                    Withdrawal request has not been created.
+                  </CardContent>
+                </Card>
               )}
+              {userWithdrawRequest &&
+                withdrawEndDate &&
+                !isWithdrawRequestExpired && (
+                  <Alert variant="warning">
+                    <AlertCircleIcon />
+                    <AlertDescription className="text-wrap">
+                      <p>
+                        <span className="font-medium">IMPORTANT:</span> The
+                        withdrawal period is{" "}
+                        <span className="font-medium">
+                          {formatDuration(withdrawRequestExpirationDuration)}
+                        </span>
+                        .
+                        {isWithdrawAvailable && (
+                          <>
+                            {" "}
+                            Make sure you finish the withdrawal within{" "}
+                            <span className="font-medium">
+                              {formatDuration(withdrawRequestExpiredIn)}
+                            </span>
+                            .
+                          </>
+                        )}{" "}
+                        If you don't withdraw between{" "}
+                        <span className="font-medium">
+                          {withdrawStartDate.format("DD/MM/YYYY HH:mm:ss")}
+                        </span>{" "}
+                        and{" "}
+                        <span className="font-medium">
+                          {withdrawEndDate.format("DD/MM/YYYY HH:mm:ss")}
+                        </span>
+                        , your withdrawal request will expire and you will have
+                        to create a new withdrawal request.
+                      </p>
+                    </AlertDescription>
+                  </Alert>
+                )}
+              {userWithdrawRequest &&
+                withdrawEndDate &&
+                isWithdrawRequestExpired && (
+                  <Alert variant="destructive">
+                    <AlertCircleIcon />
+                    <AlertTitle>
+                      Your previous withdrawal request has expired.
+                    </AlertTitle>
+                    <AlertDescription className="text-wrap">
+                      <p>
+                        The withdrawal period is{" "}
+                        <span className="font-medium">
+                          {formatDuration(withdrawRequestExpirationDuration)}
+                        </span>
+                        . Your last request expired on{" "}
+                        <span className="font-medium">
+                          {withdrawEndDate.format("DD/MM/YYYY HH:mm:ss")}
+                        </span>
+                        . Please submit a new withdrawal request to proceed.
+                      </p>
+                    </AlertDescription>
+                  </Alert>
+                )}
               <div className="flex gap-2 justify-end">
                 <Button
                   disabled={isWithdrawInProgress || !isWithdrawAvailable}
